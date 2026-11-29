@@ -72,11 +72,13 @@ Stop it with `Ctrl+C`; a held station-control lease is explicitly released.
 The PipeWire source exists only while the client is running and appears in
 `wpctl status`, PipeWire-aware applications, and PulseAudio-compatible
 applications. The client publishes a `FLEX-1500 TX` PipeWire sink and captures
-its 48 kHz mono audio into a bounded 96,000-frame (two-second maximum) local
-buffer. Audio captured while Hamlib PTT is establishing the daemon session is
-retained, and a normal PTT release drains that local buffer before asking the
+its 48 kHz mono audio into a bounded 24,000-frame (500 ms maximum) local
+buffer. While the client owns station control it keeps an unkeyed TX session
+and 4,096-frame silence prebuffer ready, so Hamlib PTT does not have to create
+the session or stream. A normal PTT release returns to Hamlib immediately,
+then drains the bounded local buffer in the background before asking the
 daemon to drain its USB queue and unkey. Hamlib PTT uses the daemon's existing
-leased audio session, 4,096-frame prebuffer,
+leased audio session,
 persistent PCM stream with bounded 48 kHz pacing, watchdog, maximum-key timer,
 and stop/release cleanup. This path is available only when the daemon was
 explicitly started in transmit mode. It has completed clean WSJT-X dummy-load

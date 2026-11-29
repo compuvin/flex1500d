@@ -34,6 +34,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     tx_starts = 0
     tx_start_attempts = 0
     tx_stops = 0
+    tx_keepalives = 0
     tx_releases = 0
 
     def reply(self, status: int, body: bytes) -> None:
@@ -51,6 +52,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         elif self.path == "/v1/radio":
             self.reply(200, b'{"model":"FLEX-1500",'
                             b'"frequency_hz":null,"rx_gain_db":20,'
+                            b'"transmit_enabled": true,'
                             b'"rx_mode":"usb",'
                             b'"rx_bandwidth_hz":2700}\n')
         elif self.path == "/v1/stream/iq":
@@ -103,18 +105,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
         elif (self.path == "/v1/tx/ptt/start" and valid and
               self.headers.get("X-Flex1500-TX-Lease") == "4242"):
             Handler.tx_start_attempts += 1
-            if Handler.tx_start_attempts == 1:
-                self.reply(409, b'{"error":"tx_not_ready"}\n')
-            else:
-                Handler.tx_starts += 1
-                self.reply(200, b'{"state":"keyed"}\n')
+            Handler.tx_starts += 1
+            self.reply(200, b'{"state":"keyed"}\n')
         elif (self.path == "/v1/tx/ptt/stop" and valid and
               self.headers.get("X-Flex1500-TX-Lease") == "4242"):
             Handler.tx_stops += 1
+            time.sleep(0.25)
             self.reply(200, b'{"state":"reserved"}\n')
         elif (self.path == "/v1/tx/sessions/keepalive" and valid and
               self.headers.get("X-Flex1500-TX-Lease") == "4242"):
-            self.reply(200, b'{"state":"keyed"}\n')
+            Handler.tx_keepalives += 1
+            self.reply(200, b'{"state":"reserved"}\n')
         else:
             self.reply(410, b'{"error":"owner_stale"}\n')
 
@@ -224,6 +225,7 @@ def main() -> int:
                 (b"t\n", [b"0\n"]),
             )
             for request, expected_lines in exchanges:
+                started = time.monotonic()
                 wire.write(request)
                 for expected in expected_lines:
                     actual = wire.readline()
@@ -234,6 +236,13 @@ def main() -> int:
                               "expected", expected, stdout, stderr,
                               file=sys.stderr)
                         return 1
+                if (request == b"T VFOA 0\n" and
+                        time.monotonic() - started > 0.15):
+                    process.terminate()
+                    stdout, stderr = process.communicate(timeout=3)
+                    print("Hamlib PTT-off waited for daemon drain",
+                          stdout, stderr, file=sys.stderr)
+                    return 1
                 if request == b"\\dump_state\n":
                     with socket.create_connection(
                             ("127.0.0.1", rigctl_port), timeout=0.5) as competing:
@@ -289,16 +298,17 @@ def main() -> int:
     if (Handler.acquired != 1 or Handler.keepalives < 1 or
             Handler.releases != 1 or Handler.iq_requests < 1 or
             Handler.frequency_sets != 3 or Handler.mode_sets != 3 or
-            Handler.bandwidth_sets != 2 or Handler.tx_sessions != 1 or
-            Handler.tx_stream_bytes < 8192 or
-            Handler.tx_start_attempts != 2 or Handler.tx_starts != 1 or
-            Handler.tx_stops != 1 or Handler.tx_releases != 1):
+            Handler.bandwidth_sets != 2 or Handler.tx_sessions != 2 or
+            Handler.tx_stream_bytes < 24576 or
+            Handler.tx_start_attempts != 1 or Handler.tx_starts != 1 or
+            Handler.tx_stops != 1 or Handler.tx_keepalives < 1 or
+            Handler.tx_releases != 2):
         print("unexpected ownership lifecycle:", Handler.acquired,
               Handler.keepalives, Handler.releases, Handler.iq_requests,
               Handler.frequency_sets, Handler.mode_sets,
               Handler.bandwidth_sets, Handler.tx_sessions,
               Handler.tx_stream_bytes, Handler.tx_starts, Handler.tx_stops,
-              Handler.tx_releases,
+              Handler.tx_keepalives, Handler.tx_releases,
               file=sys.stderr)
         return 1
     required = ("connected to 127.0.0.1", "FLEX-1500 usb",
@@ -307,7 +317,9 @@ def main() -> int:
                 "restored radio to 28475000 Hz usb",
                 "frequency set to 7100000",
                 "mode set to LSB; bandwidth 2400",
+                "prepared warm lsb audio session",
                 "Hamlib PTT keyed using FLEX-1500 TX audio",
+                "normal stop complete; warm session ready",
                 "rejected competing local Hamlib connection",
                 "station control released")
     if any(text not in stdout for text in required):

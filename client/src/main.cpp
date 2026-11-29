@@ -36,6 +36,8 @@ std::atomic_bool stop_requested{false};
 constexpr float pipewire_receive_gain = 0.1f;
 constexpr std::uint64_t default_frequency_hz = 28475000;
 constexpr std::uint64_t tx_pacing_lead_frames = 4096;
+constexpr std::size_t tx_local_buffer_frames = 24000;
+constexpr auto tx_client_drain_limit = std::chrono::milliseconds(500);
 
 struct ClientState {
     std::uint64_t frequency_hz = default_frequency_hz;
@@ -207,7 +209,6 @@ public:
 
     ~BridgeSession()
     {
-        set_ptt(false);
         release();
     }
 
@@ -227,6 +228,8 @@ public:
         const auto mode = json_string(radio.body, "rx_mode").value_or("am");
         const auto bandwidth = json_unsigned(radio.body, "rx_bandwidth_hz")
                                    .value_or(6000);
+        transmit_enabled_ =
+            radio.body.find("\"transmit_enabled\": true") != std::string::npos;
         std::cout << "[daemon] connected to " << host_ << "; flex1500d "
                   << version << " (" << revision << ")\n";
         std::cout << "[radio] " << model;
@@ -262,6 +265,7 @@ public:
                       << " Hz " << mode_ << '\n';
         }
         connected_ = true;
+        (void)prepare_tx_locked();
     }
 
     std::string mode() const
@@ -307,12 +311,15 @@ public:
 
     bool set_mode(const std::string &mode, std::int32_t bandwidth_hz)
     {
+        wait_for_normal_stop();
         std::lock_guard<std::mutex> lock(mutex_);
-        if (!lease_) return false;
+        if (!lease_ || tx_keyed_) return false;
         std::string api_mode = mode;
         for (char &character : api_mode)
             character = static_cast<char>(std::tolower(
                 static_cast<unsigned char>(character)));
+        const bool mode_changed = api_mode != mode_;
+        if (mode_changed) release_tx_locked();
         const std::uint32_t previous_bandwidth = bandwidth_hz_;
         const auto mode_response = client_.request(
             "PUT", "/v1/radio/mode/" + api_mode, lease_headers());
@@ -336,99 +343,34 @@ public:
         }
         std::cout << "[rig] mode set to " << mode << "; bandwidth "
                   << bandwidth_hz_ << " Hz\n";
+        if (mode_changed) (void)prepare_tx_locked();
         return true;
     }
 
     bool set_ptt(bool enabled)
     {
-        std::unique_lock<std::mutex> lock(mutex_);
         if (!enabled) {
+            if (normal_stop_pending_.load()) return true;
+            reap_normal_stop();
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (!tx_keyed_) return true;
             transmit_audio_.set_accepting(false);
-            const auto drain_deadline = std::chrono::steady_clock::now() +
-                                        std::chrono::milliseconds(2250);
-            while (transmit_audio_.available() != 0 && !tx_stop_.load() &&
-                   std::chrono::steady_clock::now() < drain_deadline) {
-                lock.unlock();
-                std::this_thread::sleep_for(std::chrono::milliseconds(2));
-                lock.lock();
-            }
-            const std::size_t discarded = transmit_audio_.available();
-            tx_stop_.store(true);
-            lock.unlock();
-            if (tx_thread_.joinable()) tx_thread_.join();
-            lock.lock();
-            if (discarded != 0) {
-                transmit_audio_.clear();
-                std::cerr << "[tx] client drain deadline discarded "
-                          << discarded << " frames\n";
-            }
-            if (!tx_lease_) return true;
-            const auto headers = tx_headers();
-            const auto stopped = client_.request(
-                "PUT", "/v1/tx/ptt/stop", headers);
-            const auto released = client_.request(
-                "DELETE", "/v1/tx/sessions/current", headers);
-            tx_stream_.close();
             tx_keyed_ = false;
-            tx_lease_.reset();
-            if (stopped.status < 200 || stopped.status >= 300)
-                std::cerr << "[tx] PTT stop failed: HTTP " << stopped.status
-                          << ": " << stopped.body;
-            if (released.status < 200 || released.status >= 300)
-                std::cerr << "[tx] session release failed: HTTP "
-                          << released.status << ": " << released.body;
-            return stopped.status >= 200 && stopped.status < 300 &&
-                   released.status >= 200 && released.status < 300;
+            normal_stop_pending_.store(true);
+            tx_stop_thread_ = std::thread([this] { finish_normal_stop(); });
+            return true;
         }
+        wait_for_normal_stop();
+        std::lock_guard<std::mutex> lock(mutex_);
         if (tx_keyed_) return true;
         if (!lease_ || frequency_hz_ == 0 || mode_ == "fm" || mode_ == "cw")
             return false;
+        if (!prepare_tx_locked()) return false;
         transmit_audio_.set_accepting(false);
         transmit_audio_.clear();
         transmit_audio_.set_accepting(true);
-        const std::string profile =
-            "{\"mode\":\"" + mode_ +
-            "\",\"drive_percent\":100,\"source\":\"audio\","
-            "\"sample_format\":\"s16le\",\"sample_rate\":48000,"
-            "\"channels\":1}";
-        const auto created = client_.request(
-            "POST", "/v1/tx/sessions", lease_headers(), profile);
-        if (created.status != 201) {
-            std::cerr << "[tx] session acquire failed: HTTP "
-                      << created.status << ": " << created.body;
-            transmit_audio_.set_accepting(false);
-            transmit_audio_.clear();
-            return false;
-        }
-        tx_lease_ = json_unsigned(created.body, "lease");
-        if (!tx_lease_) {
-            std::cerr << "[tx] session acquire response omitted its lease\n";
-            transmit_audio_.set_accepting(false);
-            transmit_audio_.clear();
-            return false;
-        }
-        std::string silence(4096 * sizeof(std::int16_t), '\0');
-        try {
-            tx_stream_.connect(*lease_, *tx_lease_);
-            tx_stream_.send_samples(silence.data(), silence.size());
-        } catch (const std::exception &error) {
-            std::cerr << "[tx] persistent stream setup failed: "
-                      << error.what() << '\n';
-            release_tx_locked();
-            return false;
-        }
-        flex1500::client::HttpResponse started;
-        const auto readiness_deadline = std::chrono::steady_clock::now() +
-                                        std::chrono::seconds(2);
-        do {
-            started = client_.request(
-                "PUT", "/v1/tx/ptt/start", tx_headers());
-            if (started.status != 409 ||
-                started.body.find("\"error\":\"tx_not_ready\"") ==
-                    std::string::npos)
-                break;
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
-        } while (std::chrono::steady_clock::now() < readiness_deadline);
+        const auto started = client_.request(
+            "PUT", "/v1/tx/ptt/start", tx_headers());
         if (started.status < 200 || started.status >= 300) {
             std::cerr << "[tx] PTT start failed: HTTP " << started.status
                       << ": " << started.body;
@@ -444,6 +386,7 @@ public:
 
     void maintain()
     {
+        reap_normal_stop();
         std::lock_guard<std::mutex> lock(mutex_);
         if (!connected_) return;
         if (!lease_) {
@@ -452,18 +395,37 @@ public:
         }
         const auto response = client_.request(
             "PUT", "/v1/control/owner/keepalive", lease_headers());
-        if (response.status == 200) return;
         if (response.status == 410 || response.status == 409) {
             std::cout << "[owner] station-control lease lost; receive-only\n";
+            release_tx_locked();
             lease_.reset();
             return;
         }
         require_ok("station-control keepalive", response);
+        if (!tx_lease_) {
+            (void)prepare_tx_locked();
+            return;
+        }
+        const auto tx_keepalive = client_.request(
+            "PUT", "/v1/tx/sessions/keepalive", tx_headers());
+        if (tx_keepalive.status < 200 || tx_keepalive.status >= 300) {
+            std::cerr << "[tx] warm-session keepalive failed: HTTP "
+                      << tx_keepalive.status << ": " << tx_keepalive.body;
+            release_tx_locked();
+        }
     }
 
     void release() noexcept
     {
+        try {
+            (void)set_ptt(false);
+            wait_for_normal_stop();
+        } catch (const std::exception &error) {
+            std::cerr << "[tx] shutdown drain failed: " << error.what() << '\n';
+        }
         std::lock_guard<std::mutex> lock(mutex_);
+        tx_stop_.store(true);
+        release_tx_locked();
         if (!lease_) return;
         try {
             const auto response = client_.request(
@@ -480,6 +442,100 @@ public:
     }
 
 private:
+    void send_tx_silence_prebuffer()
+    {
+        const std::string silence(
+            tx_pacing_lead_frames * sizeof(std::int16_t), '\0');
+        tx_stream_.send_samples(silence.data(), silence.size());
+    }
+
+    bool prepare_tx_locked()
+    {
+        if (tx_lease_) return true;
+        if (!transmit_enabled_ || !lease_ ||
+            (mode_ != "am" && mode_ != "usb" && mode_ != "lsb"))
+            return false;
+        const std::string profile =
+            "{\"mode\":\"" + mode_ +
+            "\",\"drive_percent\":100,\"source\":\"audio\","
+            "\"sample_format\":\"s16le\",\"sample_rate\":48000,"
+            "\"channels\":1}";
+        const auto created = client_.request(
+            "POST", "/v1/tx/sessions", lease_headers(), profile);
+        if (created.status != 201) {
+            std::cerr << "[tx] warm-session acquire failed: HTTP "
+                      << created.status << ": " << created.body;
+            return false;
+        }
+        tx_lease_ = json_unsigned(created.body, "lease");
+        if (!tx_lease_) {
+            std::cerr << "[tx] session acquire response omitted its lease\n";
+            return false;
+        }
+        try {
+            tx_stream_.connect(*lease_, *tx_lease_);
+            send_tx_silence_prebuffer();
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        } catch (const std::exception &error) {
+            std::cerr << "[tx] warm stream setup failed: " << error.what()
+                      << '\n';
+            release_tx_locked();
+            return false;
+        }
+        tx_stop_.store(false);
+        std::cout << "[tx] prepared warm " << mode_ << " audio session\n";
+        return true;
+    }
+
+    void reap_normal_stop()
+    {
+        if (tx_stop_thread_.joinable() && !normal_stop_pending_.load())
+            tx_stop_thread_.join();
+    }
+
+    void wait_for_normal_stop()
+    {
+        if (tx_stop_thread_.joinable()) tx_stop_thread_.join();
+    }
+
+    void finish_normal_stop() noexcept
+    {
+        const auto deadline = std::chrono::steady_clock::now() +
+                              tx_client_drain_limit;
+        while (transmit_audio_.available() != 0 && !tx_stop_.load() &&
+               std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        const std::size_t discarded = transmit_audio_.available();
+        tx_stop_.store(true);
+        if (tx_thread_.joinable()) tx_thread_.join();
+
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (discarded != 0) {
+            transmit_audio_.clear();
+            std::cerr << "[tx] client drain deadline discarded "
+                      << discarded << " frames\n";
+        }
+        if (!tx_lease_) {
+            normal_stop_pending_.store(false);
+            return;
+        }
+        try {
+            const auto stopped = client_.request(
+                "PUT", "/v1/tx/ptt/stop", tx_headers());
+            if (stopped.status < 200 || stopped.status >= 300) {
+                fail_tx_locked("PTT stop", stopped);
+            } else {
+                tx_keyed_ = false;
+                send_tx_silence_prebuffer();
+                tx_stop_.store(false);
+                std::cout << "[tx] normal stop complete; warm session ready\n";
+            }
+        } catch (const std::exception &error) {
+            fail_tx_locked("PTT stop", error);
+        }
+        normal_stop_pending_.store(false);
+    }
+
     std::map<std::string, std::string> lease_headers() const
     {
         return {{"X-Flex1500-Control-Lease", std::to_string(*lease_)}};
@@ -634,14 +690,17 @@ private:
     std::optional<std::uint64_t> tx_lease_;
     bool connected_ = false;
     bool reported_receive_only_ = false;
+    bool transmit_enabled_ = false;
     std::string mode_ = "am";
     std::uint64_t frequency_hz_ = 0;
     std::uint32_t bandwidth_hz_ = 6000;
     flex1500::client::AudioRing &transmit_audio_;
     std::atomic_bool tx_stop_{false};
     std::atomic_bool tx_fault_pending_{false};
+    std::atomic_bool normal_stop_pending_{false};
     bool tx_keyed_ = false;
     std::thread tx_thread_;
+    std::thread tx_stop_thread_;
 };
 
 flex1500_demod_mode demod_mode(const std::string &name)
@@ -696,7 +755,7 @@ int main(int argc, char **argv)
         std::signal(SIGINT, request_stop);
         std::signal(SIGTERM, request_stop);
         flex1500::client::AudioRing audio(96000);
-        flex1500::client::AudioRing transmit_audio(96000);
+        flex1500::client::AudioRing transmit_audio(tx_local_buffer_frames);
         transmit_audio.set_accepting(false);
         BridgeSession session(host, port, transmit_audio, load_state());
         session.connect();

@@ -1,5 +1,22 @@
 # Release notes
 
+## v0.2.6 — thin-client Hamlib compatibility and diagnostics
+
+This maintenance release improves the optional thin client's Hamlib NET
+rig-control compatibility and diagnostics.
+
+- Correctly answers Hamlib's `M ?` supported-mode query without requiring a
+  passband argument.
+- Logs rejected rig-control commands and their `RPRT` result, making failures
+  from applications such as WSJT-X visible in the client console.
+- Adds lifecycle-test coverage for the corrected mode capability query.
+- Documents an observed long-running receive-latency issue for future
+  diagnosis. No speculative timing correction is included in this release.
+
+WSJT-X testing confirmed that changing from AM to USB and subsequently tuning
+frequency works through the thin client's Hamlib bridge. All 58 repository
+tests pass.
+
 ## v0.2.5 — Debian SoapySDR module-path hotfix
 
 This maintenance release corrects the SoapySDR module installation path in

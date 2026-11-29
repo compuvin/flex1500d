@@ -146,10 +146,10 @@ CommandResult execute(const std::string &line,
             return {"RPRT " + std::to_string(invalid_argument) + "\n", false};
         if (supported_vfo(mode) && !(input >> mode))
             return {"RPRT " + std::to_string(invalid_argument) + "\n", false};
-        if (!(input >> bandwidth))
-            return {"RPRT " + std::to_string(invalid_argument) + "\n", false};
         mode = uppercase(mode);
         if (mode == "?") return {"AM FM USB LSB CW\n", false};
+        if (!(input >> bandwidth))
+            return {"RPRT " + std::to_string(invalid_argument) + "\n", false};
         if (!supported_mode(mode) || bandwidth < -1 || bandwidth > 20000)
             return {"RPRT " + std::to_string(invalid_argument) + "\n", false};
         const RigState state = callbacks.state();
@@ -311,6 +311,10 @@ void RigControlServer::run()
                 std::cerr << "[rig] command failed: " << error.what() << '\n';
                 result.response = "RPRT -6\n";
             }
+            if (result.response.rfind("RPRT -", 0) == 0)
+                std::cerr << "[rig] command rejected: " << line << " -> "
+                          << result.response.substr(0,
+                               result.response.size() - 1) << '\n';
             if ((!result.response.empty() &&
                  !send_all(client, result.response)) || result.close) {
                 close(client);

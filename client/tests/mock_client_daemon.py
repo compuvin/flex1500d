@@ -211,6 +211,7 @@ def main() -> int:
                 ]),
                 (b"f\n", [b"28475000\n"]),
                 (b"m\n", [b"USB\n", b"2700\n"]),
+                (b"M ?\n", [b"AM FM USB LSB CW\n"]),
                 (b"F 7100000\n", [b"RPRT 0\n"]),
                 (b"M LSB 2400\n", [b"RPRT 0\n"]),
                 (b"m\n", [b"LSB\n", b"2400\n"]),

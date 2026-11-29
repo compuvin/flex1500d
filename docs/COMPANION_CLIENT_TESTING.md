@@ -107,6 +107,27 @@ persistent PCM network stream, daemon modulation and USB scheduling, RF
 transmission, normal unkey, and return to receive. It is the first confirmed
 QSO made through the combined daemon and companion client.
 
+## November 29, 2026 long-running receive observation
+
+While WSJT-X was receiving through the `FLEX-1500 RX` PipeWire source,
+received audio appeared approximately two seconds behind real time. Restarting
+`flex1500d` interrupted and re-established the IQ stream and restored current
+audio timing.
+
+The thin client's receive ring has a usable capacity of 96,000 samples,
+exactly two seconds at 48 kHz. When full, it retains older queued samples and
+drops newly arriving samples. The observed delay therefore suggests that
+long-term clock-rate differences between the daemon's radio stream and the
+local PipeWire consumer may fill the ring and leave receive audio persistently
+delayed. Restarting the daemon would allow PipeWire to drain that backlog
+during reconnection, even if the accumulated latency originated in the thin
+client.
+
+This remains a diagnosis to verify, not a confirmed root cause. Future
+diagnostics should report current and peak RX ring depth, estimated queued
+milliseconds, overflow events, and discarded samples before selecting an
+adaptive clock-matching or bounded low-latency correction.
+
 ## Offline coverage
 
 Revision `2321dfae` passed all 57 repository tests. The companion lifecycle

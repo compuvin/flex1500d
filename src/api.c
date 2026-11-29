@@ -364,6 +364,7 @@ flex1500_api_action flex1500_api_dispatch(
             return FLEX1500_API_RESPONSE;
         }
         flex1500_network_tx_result result = FLEX1500_NETWORK_TX_INVALID;
+        bool tx_frequency_rejected = false;
         uint64_t lease = 0;
         if (tx_session_create) {
             flex1500_network_tx_profile profile;
@@ -389,13 +390,17 @@ flex1500_api_action flex1500_api_dispatch(
                         : profile->mode == FLEX1500_NETWORK_TX_AM
                             ? flex1500_am_frequency_allowed(
                                   radio->frequency_hz)
-                            : flex1500_physical_mic_frequency_allowed(
+                            : flex1500_network_audio_frequency_allowed(
                                   radio->frequency_hz,
                                   profile->mode == FLEX1500_NETWORK_TX_USB));
-                result = frequency_allowed
-                    ? flex1500_network_tx_ptt_start(controller->network_tx,
-                          lease, controller->request_now_ms)
-                    : FLEX1500_NETWORK_TX_INVALID;
+                if (frequency_allowed) {
+                    result = flex1500_network_tx_ptt_start(
+                        controller->network_tx, lease,
+                        controller->request_now_ms);
+                } else {
+                    result = FLEX1500_NETWORK_TX_INVALID;
+                    tx_frequency_rejected = true;
+                }
             }
             else if (tx_ptt_stop) result = flex1500_network_tx_ptt_stop(controller->network_tx, lease);
             else if (tx_release) result = flex1500_network_tx_release(controller->network_tx, lease);
@@ -450,7 +455,11 @@ flex1500_api_action flex1500_api_dispatch(
                 result == FLEX1500_NETWORK_TX_STALE ? "410 Gone" :
                 result == FLEX1500_NETWORK_TX_HARDWARE_ERROR ? "500 Internal Server Error" :
                 result == FLEX1500_NETWORK_TX_INVALID ? "422 Unprocessable Content" : "400 Bad Request";
-            snprintf(body, sizeof(body), "{\"error\":\"tx_%s\"}\n", flex1500_network_tx_result_name(result));
+            const char *error_name = tx_frequency_rejected
+                ? "frequency_not_allowed"
+                : flex1500_network_tx_result_name(result);
+            snprintf(body, sizeof(body), "{\"error\":\"tx_%s\"}\n",
+                     error_name);
             *response_length = json_response(status_line, body, response, capacity);
         }
         return FLEX1500_API_RESPONSE;

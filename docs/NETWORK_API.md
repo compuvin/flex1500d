@@ -307,6 +307,16 @@ PTT, and sample-upload routes for mono `s16le` audio and `cs16le` I/Q. They use
 a 4,096-frame (approximately 85 ms at 48 kHz) prebuffer, 15-second lease
 watchdog,
 the shared maximum-key timer, mandatory output limiting, and disconnect unkey.
+USB network PCM audio additionally permits carrier frequencies from 10.100
+through 10.150 MHz for 30-meter digital operation. This does not enable
+30-meter AM, LSB, physical-microphone voice, or unrestricted raw-I/Q
+transmission. The fixed Tune carrier is also permitted throughout the
+30-meter allocation. The daemon checks the carrier frequency only; the
+control operator and transmitting application remain responsible for keeping
+the complete emitted signal inside the applicable allocation and complying
+with emission, bandwidth, power, license-class, and geographic requirements.
+PTT requests outside the applicable policy return
+`422 tx_frequency_not_allowed`.
 The route contract and SoapySDR mapping are specified in
 [General TX/PTT API design](GENERAL_TX_API_DESIGN.md). These routes have offline
 test coverage; USB PCM audio and raw I/Q have also completed bounded live

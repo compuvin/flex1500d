@@ -213,6 +213,14 @@ int main(void)
     CHECK(!flex1500_physical_mic_frequency_allowed(10000000, true));
     CHECK(!flex1500_physical_mic_frequency_allowed(10125000, true));
     CHECK(!flex1500_physical_mic_frequency_allowed(27000000, true));
+    CHECK(flex1500_network_audio_frequency_allowed(28475000, true));
+    CHECK(flex1500_network_audio_frequency_allowed(7296000, false));
+    CHECK(flex1500_network_audio_frequency_allowed(10100000, true));
+    CHECK(flex1500_network_audio_frequency_allowed(10145500, true));
+    CHECK(flex1500_network_audio_frequency_allowed(10150000, true));
+    CHECK(!flex1500_network_audio_frequency_allowed(9999999, true));
+    CHECK(!flex1500_network_audio_frequency_allowed(10150001, true));
+    CHECK(!flex1500_network_audio_frequency_allowed(10145500, false));
     CHECK(flex1500_am_frequency_allowed(28475000));
     CHECK(!flex1500_am_frequency_allowed(28001000));
     CHECK(!flex1500_am_frequency_allowed(5357000));
@@ -227,6 +235,11 @@ int main(void)
     CHECK(!flex1500_default_ssb_upper_sideband(14225000, NULL));
     CHECK(flex1500_tune_frequency_allowed(28475000));
     CHECK(flex1500_tune_frequency_allowed(5357000));
+    CHECK(flex1500_tune_frequency_allowed(10100000));
+    CHECK(flex1500_tune_frequency_allowed(10125000));
+    CHECK(flex1500_tune_frequency_allowed(10150000));
+    CHECK(!flex1500_tune_frequency_allowed(10099999));
+    CHECK(!flex1500_tune_frequency_allowed(10150001));
     CHECK(!flex1500_tune_frequency_allowed(10000000));
     CHECK(!flex1500_tune_frequency_allowed(30475000));
     CHECK(flex1500_physical_mic_frequency_allowed(5357000, true));

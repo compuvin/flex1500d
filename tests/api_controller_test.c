@@ -289,6 +289,70 @@ int main(void)
     CHECK(network_tx.profile.mode == FLEX1500_NETWORK_TX_AM);
     CHECK(flex1500_network_tx_release(&network_tx, 79) ==
           FLEX1500_NETWORK_TX_OK);
+
+    const flex1500_network_tx_profile thirty_meter_usb = {
+        .mode = FLEX1500_NETWORK_TX_USB,
+        .source = FLEX1500_NETWORK_TX_AUDIO,
+        .drive_percent = 25,
+        .sample_rate = 48000,
+    };
+    CHECK(flex1500_network_tx_acquire(
+              &network_tx, &thirty_meter_usb, 80, 21000) ==
+          FLEX1500_NETWORK_TX_OK);
+    CHECK(flex1500_network_tx_attach_stream(&network_tx, 80, 21001) ==
+          FLEX1500_NETWORK_TX_OK);
+    CHECK(flex1500_network_tx_record_data(
+              &network_tx, 80, FLEX1500_NETWORK_TX_MIN_PREBUFFER_FRAMES,
+              21002) == FLEX1500_NETWORK_TX_OK);
+    CHECK(dispatch_at_frequency(
+              &api,
+              "PUT /v1/tx/ptt/start HTTP/1.1\r\n"
+              "X-Flex1500-TX-Lease: 80\r\n\r\n",
+              10145500, response, &length) == FLEX1500_API_RESPONSE);
+    CHECK(strstr(response, "\"state\":\"transmitting\"") != NULL);
+    CHECK(flex1500_network_tx_ptt_stop(&network_tx, 80) ==
+          FLEX1500_NETWORK_TX_OK);
+    CHECK(flex1500_network_tx_release(&network_tx, 80) ==
+          FLEX1500_NETWORK_TX_OK);
+
+    flex1500_network_tx_profile thirty_meter_lsb = thirty_meter_usb;
+    thirty_meter_lsb.mode = FLEX1500_NETWORK_TX_LSB;
+    CHECK(flex1500_network_tx_acquire(
+              &network_tx, &thirty_meter_lsb, 81, 22000) ==
+          FLEX1500_NETWORK_TX_OK);
+    CHECK(flex1500_network_tx_attach_stream(&network_tx, 81, 22001) ==
+          FLEX1500_NETWORK_TX_OK);
+    CHECK(flex1500_network_tx_record_data(
+              &network_tx, 81, FLEX1500_NETWORK_TX_MIN_PREBUFFER_FRAMES,
+              22002) == FLEX1500_NETWORK_TX_OK);
+    CHECK(dispatch_at_frequency(
+              &api,
+              "PUT /v1/tx/ptt/start HTTP/1.1\r\n"
+              "X-Flex1500-TX-Lease: 81\r\n\r\n",
+              10145500, response, &length) == FLEX1500_API_RESPONSE);
+    CHECK(strstr(response, "422 Unprocessable Content") != NULL);
+    CHECK(strstr(response, "tx_frequency_not_allowed") != NULL);
+    CHECK(flex1500_network_tx_release(&network_tx, 81) ==
+          FLEX1500_NETWORK_TX_OK);
+
+    CHECK(flex1500_network_tx_acquire(
+              &network_tx, &thirty_meter_usb, 82, 23000) ==
+          FLEX1500_NETWORK_TX_OK);
+    CHECK(flex1500_network_tx_attach_stream(&network_tx, 82, 23001) ==
+          FLEX1500_NETWORK_TX_OK);
+    CHECK(flex1500_network_tx_record_data(
+              &network_tx, 82, FLEX1500_NETWORK_TX_MIN_PREBUFFER_FRAMES,
+              23002) == FLEX1500_NETWORK_TX_OK);
+    CHECK(dispatch_at_frequency(
+              &api,
+              "PUT /v1/tx/ptt/start HTTP/1.1\r\n"
+              "X-Flex1500-TX-Lease: 82\r\n\r\n",
+              10150001, response, &length) == FLEX1500_API_RESPONSE);
+    CHECK(strstr(response, "422 Unprocessable Content") != NULL);
+    CHECK(strstr(response, "tx_frequency_not_allowed") != NULL);
+    CHECK(flex1500_network_tx_release(&network_tx, 82) ==
+          FLEX1500_NETWORK_TX_OK);
+
     CHECK(dispatch(&api,
                    "PUT /v1/radio/tx-drive/75 HTTP/1.1\r\n\r\n",
                    response, &length) == FLEX1500_API_RESPONSE);

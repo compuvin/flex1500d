@@ -193,6 +193,9 @@ static void log_tx_api_result(const char *request, const char *response,
             reason = "transmitter-busy";
         else if (strstr(response, "\"error\":\"tx_stale\"") != NULL)
             reason = "stale-lease";
+        else if (strstr(response,
+                        "\"error\":\"tx_frequency_not_allowed\"") != NULL)
+            reason = "frequency-not-allowed";
         else if (strstr(response, "\"error\":\"tx_invalid\"") != NULL)
             reason = "invalid-request";
     }
@@ -681,7 +684,7 @@ static int daemon_tx_owner_start(void *context, flex1500_tx_owner owner)
             ? flex1500_network_iq_frequency_allowed(tx->frequency_hz)
             : mode == FLEX1500_TX_AM
                 ? flex1500_am_frequency_allowed(tx->frequency_hz)
-                : flex1500_physical_mic_frequency_allowed(
+                : flex1500_network_audio_frequency_allowed(
                       tx->frequency_hz, mode == FLEX1500_TX_USB);
         if (!frequency_allowed) return -1;
         int result = flex1500_usb_rx_network_tx_start(

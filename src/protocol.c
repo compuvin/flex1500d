@@ -295,10 +295,25 @@ bool flex1500_physical_mic_frequency_allowed(
     return false;
 }
 
+bool flex1500_network_audio_frequency_allowed(
+    uint32_t frequency_hz, bool upper_sideband)
+{
+    if (flex1500_physical_mic_frequency_allowed(
+            frequency_hz, upper_sideband)) {
+        return true;
+    }
+
+    /* 30 meters permits data emissions but not microphone voice. Match the
+       inclusive carrier-frequency convention used by the SSB policy. */
+    return upper_sideband && frequency_hz >= 10100000 &&
+        frequency_hz <= 10150000;
+}
+
 bool flex1500_tune_frequency_allowed(uint32_t frequency_hz)
 {
     /* Tune is a zero-width carrier, but it must still remain in an allowed
        amateur allocation. USB=true also includes the permitted 60 m cases. */
+    if (frequency_hz >= 10100000 && frequency_hz <= 10150000) return true;
     return flex1500_physical_mic_frequency_allowed(frequency_hz, true);
 }
 

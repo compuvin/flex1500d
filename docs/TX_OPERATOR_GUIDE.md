@@ -96,8 +96,10 @@ SoapySDR TX share the same transmitter state machine. Unsafe setting
 changes are rejected while keyed and are never silently staged; unkey, change
 the setting, and key again.
 
-Tune and microphone-audio TX are blocked outside the daemon's configured
-amateur-band allocations. This coarse guard is enforced again at the hardware
+Tune and physical-microphone TX are blocked outside their configured
+amateur-band allocations. Tune and network USB PCM audio additionally permit
+the 30-meter allocation for digital operation; this does not enable physical
+microphone voice there. This coarse guard is enforced again at the hardware
 start boundary, but it cannot determine an operator's license privileges or
 whether a particular subband and emission are legal.
 

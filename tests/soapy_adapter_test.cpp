@@ -8,11 +8,42 @@
 
 #include <cmath>
 #include <complex>
+#include <spawn.h>
+#include <sys/wait.h>
+
+#include <cerrno>
 #include <cstdlib>
 #include <iostream>
 #include <stdexcept>
 #include <string>
 #include <vector>
+
+extern char **environ;
+
+namespace {
+
+bool run_listener(char *executable, std::string port)
+{
+    char listener[] = "listener";
+    char *child_argv[] = {
+        executable,
+        port.data(),
+        listener,
+        nullptr,
+    };
+    pid_t child = 0;
+    if (posix_spawn(&child, executable, nullptr, nullptr, child_argv,
+                    environ) != 0)
+        return false;
+
+    int status = 0;
+    while (waitpid(child, &status, 0) < 0) {
+        if (errno != EINTR) return false;
+    }
+    return WIFEXITED(status) && WEXITSTATUS(status) == EXIT_SUCCESS;
+}
+
+} // namespace
 
 int main(int argc, char **argv)
 {
@@ -86,9 +117,7 @@ int main(int argc, char **argv)
     device->writeSetting("squelch_db", "-60");
     CHECK(device->readSetting("squelch_db") == "-60");
 
-    const std::string listenerCommand = std::string(argv[0]) + " " + port +
-        " listener";
-    CHECK(std::system(listenerCommand.c_str()) == 0);
+    CHECK(run_listener(argv[0], port));
 
     SoapySDR::Stream *stream = device->setupStream(
         SOAPY_SDR_RX, SOAPY_SDR_CF32);

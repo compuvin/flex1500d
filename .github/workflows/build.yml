@@ -30,7 +30,7 @@ jobs:
 
     steps:
       - name: Check out source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Install dependencies
         run: |
@@ -64,7 +64,7 @@ jobs:
 
       - name: Upload Release Debian package
         if: matrix.build_type == 'Release'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: flex1500d-${{ matrix.arch }}-deb
           path: flex1500d_*.deb
@@ -98,7 +98,7 @@ jobs:
 
       - name: Upload Release thin-client Debian package
         if: matrix.build_type == 'Release'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: flex1500-client-${{ matrix.arch }}-deb
           path: flex1500-client_*.deb

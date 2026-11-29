@@ -50,6 +50,12 @@ endif()
 
 if(BUILD_TESTING)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    add_executable(client-audio-ring-test tests/audio_ring_test.cpp)
+    target_link_libraries(client-audio-ring-test PRIVATE flex1500_client_http)
+    target_compile_options(client-audio-ring-test PRIVATE
+        -Wall -Wextra -Wpedantic
+    )
+    add_test(NAME client-audio-ring COMMAND client-audio-ring-test)
     add_test(NAME client-help COMMAND flex1500-client --help)
     add_test(NAME client-version COMMAND flex1500-client --version)
     add_test(NAME client-owner-lifecycle

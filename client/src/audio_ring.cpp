@@ -12,6 +12,7 @@ AudioRing::AudioRing(std::size_t capacity) : samples_(capacity + 1)
 
 std::size_t AudioRing::push(const float *samples, std::size_t count)
 {
+    if (!accepting_.load(std::memory_order_acquire)) return 0;
     const std::size_t read = read_.load(std::memory_order_acquire);
     std::size_t write = write_.load(std::memory_order_relaxed);
     std::size_t accepted = 0;
@@ -45,6 +46,18 @@ void AudioRing::clear()
 {
     read_.store(write_.load(std::memory_order_acquire),
                 std::memory_order_release);
+}
+
+void AudioRing::set_accepting(bool accepting)
+{
+    accepting_.store(accepting, std::memory_order_release);
+}
+
+std::size_t AudioRing::available() const
+{
+    const std::size_t read = read_.load(std::memory_order_acquire);
+    const std::size_t write = write_.load(std::memory_order_acquire);
+    return write >= read ? write - read : samples_.size() - read + write;
 }
 
 } // namespace flex1500::client

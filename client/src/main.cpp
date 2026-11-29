@@ -343,10 +343,25 @@ public:
     {
         std::unique_lock<std::mutex> lock(mutex_);
         if (!enabled) {
+            transmit_audio_.set_accepting(false);
+            const auto drain_deadline = std::chrono::steady_clock::now() +
+                                        std::chrono::milliseconds(2250);
+            while (transmit_audio_.available() != 0 && !tx_stop_.load() &&
+                   std::chrono::steady_clock::now() < drain_deadline) {
+                lock.unlock();
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+                lock.lock();
+            }
+            const std::size_t discarded = transmit_audio_.available();
             tx_stop_.store(true);
             lock.unlock();
             if (tx_thread_.joinable()) tx_thread_.join();
             lock.lock();
+            if (discarded != 0) {
+                transmit_audio_.clear();
+                std::cerr << "[tx] client drain deadline discarded "
+                          << discarded << " frames\n";
+            }
             if (!tx_lease_) return true;
             const auto headers = tx_headers();
             const auto stopped = client_.request(
@@ -368,7 +383,9 @@ public:
         if (tx_keyed_) return true;
         if (!lease_ || frequency_hz_ == 0 || mode_ == "fm" || mode_ == "cw")
             return false;
+        transmit_audio_.set_accepting(false);
         transmit_audio_.clear();
+        transmit_audio_.set_accepting(true);
         const std::string profile =
             "{\"mode\":\"" + mode_ +
             "\",\"drive_percent\":100,\"source\":\"audio\","
@@ -379,11 +396,15 @@ public:
         if (created.status != 201) {
             std::cerr << "[tx] session acquire failed: HTTP "
                       << created.status << ": " << created.body;
+            transmit_audio_.set_accepting(false);
+            transmit_audio_.clear();
             return false;
         }
         tx_lease_ = json_unsigned(created.body, "lease");
         if (!tx_lease_) {
             std::cerr << "[tx] session acquire response omitted its lease\n";
+            transmit_audio_.set_accepting(false);
+            transmit_audio_.clear();
             return false;
         }
         std::string silence(4096 * sizeof(std::int16_t), '\0');
@@ -473,6 +494,8 @@ private:
 
     void release_tx_locked() noexcept
     {
+        transmit_audio_.set_accepting(false);
+        transmit_audio_.clear();
         if (!tx_lease_) return;
         try {
             const auto response = client_.request(
@@ -673,7 +696,8 @@ int main(int argc, char **argv)
         std::signal(SIGINT, request_stop);
         std::signal(SIGTERM, request_stop);
         flex1500::client::AudioRing audio(96000);
-        flex1500::client::AudioRing transmit_audio(4800);
+        flex1500::client::AudioRing transmit_audio(96000);
+        transmit_audio.set_accepting(false);
         BridgeSession session(host, port, transmit_audio, load_state());
         session.connect();
         std::optional<flex1500::client::PipeWireSource> pipewire;

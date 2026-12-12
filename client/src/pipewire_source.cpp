@@ -11,7 +11,12 @@
 
 namespace flex1500::client {
 
-PipeWireSource::PipeWireSource(AudioRing &audio) : audio_(audio)
+PipeWireSource::PipeWireSource(
+    AudioRing &audio, std::size_t target_frames,
+    std::size_t latency_threshold_frames)
+    : audio_(audio),
+      target_frames_(target_frames),
+      latency_threshold_frames_(latency_threshold_frames)
 {
 }
 
@@ -35,6 +40,18 @@ void PipeWireSource::process(void *data)
     const std::size_t capacity = plane.maxsize / sizeof(float);
     const std::size_t requested = pw_buffer->requested > 0
         ? std::min<std::size_t>(pw_buffer->requested, capacity) : capacity;
+
+    const std::size_t queued = source->audio_.available();
+    if (queued > source->latency_threshold_frames_) {
+        const std::size_t discarded =
+            source->audio_.discard_oldest(queued - source->target_frames_);
+        if (discarded > 0) {
+            source->resync_discarded_.fetch_add(
+                discarded, std::memory_order_relaxed);
+            source->resync_events_.fetch_add(1, std::memory_order_release);
+        }
+    }
+
     const std::size_t produced = source->audio_.pop(output, requested);
     std::fill(output + produced, output + requested, 0.0f);
     plane.chunk->offset = 0;

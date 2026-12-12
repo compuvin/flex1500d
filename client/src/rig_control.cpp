@@ -96,6 +96,7 @@ CommandResult execute(const std::string &line,
 
     if (command == "\\chk_vfo") return {"CHKVFO 1\n", false};
     if (command == "\\dump_state") return {dump_state(), false};
+    if (command == "\\get_lock_mode") return {"0\n", false};
     if (command == "v" || command == "\\get_vfo")
         return {"VFOA\n", false};
     if (command == "V" || command == "\\set_vfo") {

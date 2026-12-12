@@ -1,5 +1,25 @@
 # Release notes
 
+## v0.2.7 — thin-client receive-latency and Hamlib maintenance release
+
+This maintenance release bounds accumulated receive-audio latency in the
+optional thin client and restores mode-setting compatibility with Hamlib
+4.6.5.
+
+- Replaces the two-second receive-audio ring with a 200 ms bounded buffer.
+- Measures current and peak receive queue depth.
+- When queued audio exceeds 150 ms, discards the oldest samples until the
+  queue returns to the 100 ms target.
+- Reports receive resynchronization events, discarded frames, queue depth,
+  underruns, and overflow drops.
+- Reports the thin client's nonexistent mode lock as unlocked, allowing
+  Hamlib 4.6.5 to proceed with mode changes after its `\get_lock_mode`
+  preflight.
+- Adds regression coverage for oldest-sample discard, queue-depth tracking,
+  and the Hamlib lock-mode compatibility response.
+
+The project builds successfully and all 59 repository tests pass.
+
 ## v0.2.6 — thin-client Hamlib compatibility and diagnostics
 
 This maintenance release improves the optional thin client's Hamlib NET

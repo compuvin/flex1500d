@@ -16,13 +16,19 @@ namespace flex1500::client {
 
 class PipeWireSource {
 public:
-    explicit PipeWireSource(AudioRing &audio);
+    PipeWireSource(AudioRing &audio, std::size_t target_frames,
+                   std::size_t latency_threshold_frames);
     ~PipeWireSource();
     PipeWireSource(const PipeWireSource &) = delete;
     PipeWireSource &operator=(const PipeWireSource &) = delete;
 
     void start();
     void stop();
+    std::uint64_t resync_events() const { return resync_events_.load(); }
+    std::uint64_t resync_discarded() const
+    {
+        return resync_discarded_.load();
+    }
 
 private:
     static void process(void *data);
@@ -30,6 +36,10 @@ private:
                               pw_stream_state state, const char *error);
 
     AudioRing &audio_;
+    const std::size_t target_frames_;
+    const std::size_t latency_threshold_frames_;
+    std::atomic<std::uint64_t> resync_events_{0};
+    std::atomic<std::uint64_t> resync_discarded_{0};
     pw_main_loop *loop_ = nullptr;
     pw_stream *stream_ = nullptr;
     std::thread thread_;

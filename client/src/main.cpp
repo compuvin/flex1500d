@@ -754,7 +754,10 @@ int main(int argc, char **argv)
 
         std::signal(SIGINT, request_stop);
         std::signal(SIGTERM, request_stop);
-        flex1500::client::AudioRing audio(96000);
+        constexpr std::size_t rx_buffer_capacity_frames = 9600;
+        constexpr std::size_t rx_buffer_target_frames = 4800;
+        constexpr std::size_t rx_latency_threshold_frames = 7200;
+        flex1500::client::AudioRing audio(rx_buffer_capacity_frames);
         flex1500::client::AudioRing transmit_audio(tx_local_buffer_frames);
         transmit_audio.set_accepting(false);
         BridgeSession session(host, port, transmit_audio, load_state());
@@ -762,7 +765,8 @@ int main(int argc, char **argv)
         std::optional<flex1500::client::PipeWireSource> pipewire;
         std::optional<flex1500::client::PipeWireSink> pipewire_tx;
         if (pipewire_enabled) {
-            pipewire.emplace(audio);
+            pipewire.emplace(audio, rx_buffer_target_frames,
+                             rx_latency_threshold_frames);
             pipewire_tx.emplace(transmit_audio);
             pipewire->start();
             std::cout << "[audio] PipeWire source ready: FLEX-1500 RX\n";
@@ -843,9 +847,32 @@ int main(int argc, char **argv)
                 }
             }
         });
+        std::uint64_t reported_resync_events = 0;
+        std::uint64_t reported_resync_discarded = 0;
         while (!stop_requested.load()) {
-            for (int tenth = 0; tenth < 50 && !stop_requested.load(); ++tenth)
+            for (int tenth = 0; tenth < 50 && !stop_requested.load(); ++tenth) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                if (pipewire &&
+                    pipewire->resync_events() != reported_resync_events) {
+                    const std::uint64_t events = pipewire->resync_events();
+                    const std::uint64_t discarded =
+                        pipewire->resync_discarded();
+                    const std::uint64_t discarded_delta =
+                        discarded - reported_resync_discarded;
+                    const std::size_t queued = audio.available();
+                    std::cout
+                        << "[audio] RX resynchronized; events="
+                        << events - reported_resync_events
+                        << " discarded=" << discarded_delta
+                        << " frames ("
+                        << discarded_delta * 1000.0 / 48000.0
+                        << " ms), queued=" << queued
+                        << " frames (" << queued * 1000.0 / 48000.0
+                        << " ms)\n";
+                    reported_resync_events = events;
+                    reported_resync_discarded = discarded;
+                }
+            }
             if (!stop_requested.load()) session.maintain();
         }
         iq.close();
@@ -854,7 +881,14 @@ int main(int argc, char **argv)
         if (pipewire) pipewire->stop();
         if (pipewire_tx) pipewire_tx->stop();
         std::cout << "[audio] RX stopped; dropped=" << audio.dropped()
-                  << " underrun=" << audio.underruns() << '\n';
+                  << " underrun=" << audio.underruns()
+                  << " queued=" << audio.available()
+                  << " peak_queued=" << audio.peak_available()
+                  << " resync_events="
+                  << (pipewire ? pipewire->resync_events() : 0)
+                  << " resync_discarded="
+                  << (pipewire ? pipewire->resync_discarded() : 0)
+                  << '\n';
         save_state(session.client_state());
         session.release();
         return 0;

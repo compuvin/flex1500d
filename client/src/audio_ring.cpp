@@ -24,6 +24,13 @@ std::size_t AudioRing::push(const float *samples, std::size_t count)
     }
     write_.store(write, std::memory_order_release);
     dropped_.fetch_add(count - accepted, std::memory_order_relaxed);
+
+    const std::size_t depth = available();
+    std::size_t peak = peak_available_.load(std::memory_order_relaxed);
+    while (depth > peak &&
+           !peak_available_.compare_exchange_weak(
+               peak, depth, std::memory_order_relaxed)) {
+    }
     return accepted;
 }
 
@@ -40,6 +47,18 @@ std::size_t AudioRing::pop(float *samples, std::size_t count)
     if (produced < count)
         underruns_.fetch_add(count - produced, std::memory_order_relaxed);
     return produced;
+}
+
+std::size_t AudioRing::discard_oldest(std::size_t count)
+{
+    std::size_t read = read_.load(std::memory_order_relaxed);
+    const std::size_t write = write_.load(std::memory_order_acquire);
+    const std::size_t queued =
+        write >= read ? write - read : samples_.size() - read + write;
+    const std::size_t discarded = std::min(count, queued);
+    read = (read + discarded) % samples_.size();
+    read_.store(read, std::memory_order_release);
+    return discarded;
 }
 
 void AudioRing::clear()

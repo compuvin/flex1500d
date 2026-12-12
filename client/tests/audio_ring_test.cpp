@@ -28,5 +28,15 @@ int main()
     if (ring.push(&rejected, 1) != 1 || ring.available() != 1)
         return EXIT_FAILURE;
     ring.clear();
-    return ring.available() == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+    if (ring.available() != 0) return EXIT_FAILURE;
+
+    const std::array<float, 4> queued = {5.0f, 6.0f, 7.0f, 8.0f};
+    if (ring.push(queued.data(), queued.size()) != queued.size())
+        return EXIT_FAILURE;
+    if (ring.peak_available() != queued.size()) return EXIT_FAILURE;
+    if (ring.discard_oldest(2) != 2) return EXIT_FAILURE;
+    if (ring.pop(output.data(), output.size()) != 2) return EXIT_FAILURE;
+    if (output[0] != 7.0f || output[1] != 8.0f) return EXIT_FAILURE;
+
+    return EXIT_SUCCESS;
 }

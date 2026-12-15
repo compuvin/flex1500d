@@ -4,10 +4,12 @@
 
 #include <algorithm>
 #include <cstring>
+#include <cstdio>
 #include <stdexcept>
 
 #include <pipewire/pipewire.h>
 #include <spa/param/audio/format-utils.h>
+#include <spa/node/io.h>
 
 namespace flex1500::client {
 
@@ -42,7 +44,8 @@ void PipeWireSource::process(void *data)
         ? std::min<std::size_t>(pw_buffer->requested, capacity) : capacity;
 
     const std::size_t queued = source->audio_.available();
-    if (queued > source->latency_threshold_frames_) {
+    if (queued > source->latency_threshold_frames_.load(
+                     std::memory_order_relaxed)) {
         const std::size_t discarded =
             source->audio_.discard_oldest(queued - source->target_frames_);
         if (discarded > 0) {
@@ -79,6 +82,13 @@ void PipeWireSource::start()
         pw_stream_events value{};
         value.version = PW_VERSION_STREAM_EVENTS;
         value.state_changed = state_changed;
+        value.io_changed = [](void *, std::uint32_t id, void *area,
+                              std::uint32_t size) {
+            if (id != SPA_IO_RateMatch) return;
+            std::fprintf(stderr, "[audio] PipeWire RX rate-match area: %s\n",
+                         area && size >= sizeof(spa_io_rate_match)
+                             ? "available" : "unavailable");
+        };
         value.process = process;
         return value;
     }();

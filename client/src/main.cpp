@@ -755,9 +755,11 @@ int main(int argc, char **argv)
         std::signal(SIGINT, request_stop);
         std::signal(SIGTERM, request_stop);
         constexpr std::size_t rx_buffer_capacity_frames = 9600;
+        constexpr std::size_t rx_wide_capacity_frames = 14400;
         constexpr std::size_t rx_buffer_target_frames = 4800;
         constexpr std::size_t rx_latency_threshold_frames = 7200;
-        flex1500::client::AudioRing audio(rx_buffer_capacity_frames);
+        constexpr std::size_t rx_wide_threshold_frames = 9600;
+        flex1500::client::AudioRing audio(rx_wide_capacity_frames);
         flex1500::client::AudioRing transmit_audio(tx_local_buffer_frames);
         transmit_audio.set_accepting(false);
         BridgeSession session(host, port, transmit_audio, load_state());
@@ -804,6 +806,8 @@ int main(int argc, char **argv)
         flex1500::client::IqStream iq(host, port);
         std::thread receive_thread([&] {
             std::string active_mode = session.mode();
+            bool wide_buffer = false;
+            auto last_high_water = std::chrono::steady_clock::now();
             while (!stop_requested.load()) {
                 try {
                     iq.connect();
@@ -834,7 +838,32 @@ int main(int argc, char **argv)
                             demodulated.data(), demodulated.size());
                         for (std::size_t index = 0; index < count; ++index)
                             demodulated[index] *= pipewire_receive_gain;
-                        audio.push(demodulated.data(), count);
+                        if (pipewire) {
+                            const auto now = std::chrono::steady_clock::now();
+                            const auto queued = audio.available();
+                            if (queued + count > rx_latency_threshold_frames) {
+                                last_high_water = now;
+                                if (!wide_buffer) {
+                                    wide_buffer = true;
+                                    pipewire->set_latency_threshold(
+                                        rx_wide_threshold_frames);
+                                    std::cout << "[audio] RX buffer widened; "
+                                                 "trim=200 ms capacity=300 ms\n";
+                                }
+                            } else if (wide_buffer &&
+                                       queued <= rx_buffer_target_frames &&
+                                       now - last_high_water >=
+                                           std::chrono::seconds(10)) {
+                                wide_buffer = false;
+                                pipewire->set_latency_threshold(
+                                    rx_latency_threshold_frames);
+                                std::cout << "[audio] RX buffer narrowed; "
+                                             "trim=150 ms capacity=200 ms\n";
+                            }
+                        }
+                        audio.push(demodulated.data(), count,
+                                   wide_buffer ? rx_wide_capacity_frames
+                                               : rx_buffer_capacity_frames);
                     }
                 } catch (const std::exception &error) {
                     if (stop_requested.load()) break;

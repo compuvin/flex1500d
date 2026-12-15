@@ -10,13 +10,17 @@ AudioRing::AudioRing(std::size_t capacity) : samples_(capacity + 1)
 {
 }
 
-std::size_t AudioRing::push(const float *samples, std::size_t count)
+std::size_t AudioRing::push(const float *samples, std::size_t count,
+                            std::size_t limit)
 {
     if (!accepting_.load(std::memory_order_acquire)) return 0;
     const std::size_t read = read_.load(std::memory_order_acquire);
     std::size_t write = write_.load(std::memory_order_relaxed);
+    const std::size_t queued =
+        write >= read ? write - read : samples_.size() - read + write;
+    const std::size_t room = limit > queued ? limit - queued : 0;
     std::size_t accepted = 0;
-    while (accepted < count) {
+    while (accepted < std::min(count, room)) {
         const std::size_t next = (write + 1) % samples_.size();
         if (next == read) break;
         samples_[write] = samples[accepted++];

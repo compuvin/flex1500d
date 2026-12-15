@@ -14,7 +14,8 @@ class AudioRing {
 public:
     explicit AudioRing(std::size_t capacity);
 
-    std::size_t push(const float *samples, std::size_t count);
+    std::size_t push(const float *samples, std::size_t count,
+                     std::size_t limit = static_cast<std::size_t>(-1));
     std::size_t pop(float *samples, std::size_t count);
     std::size_t discard_oldest(std::size_t count);
     void clear();

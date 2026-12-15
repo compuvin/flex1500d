@@ -24,6 +24,10 @@ public:
 
     void start();
     void stop();
+    void set_latency_threshold(std::size_t frames)
+    {
+        latency_threshold_frames_.store(frames, std::memory_order_relaxed);
+    }
     std::uint64_t resync_events() const { return resync_events_.load(); }
     std::uint64_t resync_discarded() const
     {
@@ -37,7 +41,7 @@ private:
 
     AudioRing &audio_;
     const std::size_t target_frames_;
-    const std::size_t latency_threshold_frames_;
+    std::atomic<std::size_t> latency_threshold_frames_;
     std::atomic<std::uint64_t> resync_events_{0};
     std::atomic<std::uint64_t> resync_discarded_{0};
     pw_main_loop *loop_ = nullptr;

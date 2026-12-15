@@ -1,5 +1,18 @@
 # Release notes
 
+## v0.2.8 — thin-client RX audio maintenance release
+
+- Adapts receive queue limits as the buffer fills. Capacity starts at
+  200 ms and can widen to 300 or 500 ms, with a 60-second step-down interval.
+- Uses PipeWire adaptive rate matching to bring queued audio toward a
+  100 ms target with bounded corrections.
+- Moves rate reports and buffer-level changes behind `--verbose`. Resyncs,
+  faults, and shutdown statistics remain visible by default.
+
+Live testing showed the queue draining gradually during steady reception.
+Large bursts can still trigger an audio trim. The intermittent WSJT-X tuning
+delay is tracked in [issue #3](https://github.com/compuvin/flex1500d/issues/3).
+
 ## v0.2.7 — thin-client receive-latency and Hamlib maintenance release
 
 This maintenance release bounds accumulated receive-audio latency in the

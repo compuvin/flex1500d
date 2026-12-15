@@ -11,6 +11,7 @@
 #include <pipewire/stream.h>
 
 struct pw_main_loop;
+struct spa_io_rate_match;
 
 namespace flex1500::client {
 
@@ -28,6 +29,9 @@ public:
     {
         latency_threshold_frames_.store(frames, std::memory_order_relaxed);
     }
+    std::int32_t correction_ppm() const { return correction_ppm_.load(); }
+    std::uint64_t requested_frames() const { return requested_frames_.load(); }
+    std::uint64_t supplied_frames() const { return supplied_frames_.load(); }
     std::uint64_t resync_events() const { return resync_events_.load(); }
     std::uint64_t resync_discarded() const
     {
@@ -40,6 +44,13 @@ private:
                               pw_stream_state state, const char *error);
 
     AudioRing &audio_;
+    std::atomic<spa_io_rate_match *> rate_match_{nullptr};
+    std::atomic<std::int32_t> correction_ppm_{0};
+    std::atomic<std::uint64_t> requested_frames_{0};
+    std::atomic<std::uint64_t> supplied_frames_{0};
+    double smoothed_depth_ = 0.0;
+    bool depth_initialized_ = false;
+    std::size_t previous_latency_threshold_frames_ = 0;
     const std::size_t target_frames_;
     std::atomic<std::size_t> latency_threshold_frames_;
     std::atomic<std::uint64_t> resync_events_{0};

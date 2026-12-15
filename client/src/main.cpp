@@ -130,7 +130,7 @@ void usage(const char *program)
 {
     std::cout << "Usage: " << program
               << " [--host HOST] [--port PORT] [--rigctl-port PORT]"
-                 " [--no-pipewire]\n"
+                 " [--no-pipewire] [--verbose]\n"
               << "       " << program << " --version\n\n"
               << "Connects to flex1500d, acquires station control when "
                  "available, and renews it until stopped.\n"
@@ -719,6 +719,7 @@ int main(int argc, char **argv)
     std::uint16_t port = 15000;
     std::uint16_t rigctl_port = 4532;
     bool pipewire_enabled = true;
+    bool verbose = false;
 
     try {
         for (int index = 1; index < argc; ++index) {
@@ -744,6 +745,10 @@ int main(int argc, char **argv)
                 rigctl_port = parse_port(argv[++index]);
                 continue;
             }
+            if (argument == "--verbose") {
+                verbose = true;
+                continue;
+            }
             if (argument == "--no-pipewire") {
                 pipewire_enabled = false;
                 continue;
@@ -754,12 +759,19 @@ int main(int argc, char **argv)
 
         std::signal(SIGINT, request_stop);
         std::signal(SIGTERM, request_stop);
-        constexpr std::size_t rx_buffer_capacity_frames = 9600;
-        constexpr std::size_t rx_wide_capacity_frames = 14400;
+        struct RxBufferLevel {
+            std::size_t trim_frames;
+            std::size_t capacity_frames;
+            const char *description;
+        };
+        constexpr RxBufferLevel rx_levels[] = {
+            {7200,  9600,  "trim=150 ms capacity=200 ms"},
+            {9600,  14400, "trim=200 ms capacity=300 ms"},
+            {16800, 24000, "trim=350 ms capacity=500 ms"},
+        };
+        constexpr std::size_t rx_max_level = 2;
         constexpr std::size_t rx_buffer_target_frames = 4800;
-        constexpr std::size_t rx_latency_threshold_frames = 7200;
-        constexpr std::size_t rx_wide_threshold_frames = 9600;
-        flex1500::client::AudioRing audio(rx_wide_capacity_frames);
+        flex1500::client::AudioRing audio(rx_levels[rx_max_level].capacity_frames);
         flex1500::client::AudioRing transmit_audio(tx_local_buffer_frames);
         transmit_audio.set_accepting(false);
         BridgeSession session(host, port, transmit_audio, load_state());
@@ -768,7 +780,7 @@ int main(int argc, char **argv)
         std::optional<flex1500::client::PipeWireSink> pipewire_tx;
         if (pipewire_enabled) {
             pipewire.emplace(audio, rx_buffer_target_frames,
-                             rx_latency_threshold_frames);
+                             rx_levels[0].trim_frames);
             pipewire_tx.emplace(transmit_audio);
             pipewire->start();
             std::cout << "[audio] PipeWire source ready: FLEX-1500 RX\n";
@@ -806,8 +818,8 @@ int main(int argc, char **argv)
         flex1500::client::IqStream iq(host, port);
         std::thread receive_thread([&] {
             std::string active_mode = session.mode();
-            bool wide_buffer = false;
-            auto last_high_water = std::chrono::steady_clock::now();
+            std::size_t rx_level = 0;
+            auto last_lower_threshold_crossing = std::chrono::steady_clock::now();
             while (!stop_requested.load()) {
                 try {
                     iq.connect();
@@ -841,29 +853,39 @@ int main(int argc, char **argv)
                         if (pipewire) {
                             const auto now = std::chrono::steady_clock::now();
                             const auto queued = audio.available();
-                            if (queued + count > rx_latency_threshold_frames) {
-                                last_high_water = now;
-                                if (!wide_buffer) {
-                                    wide_buffer = true;
-                                    pipewire->set_latency_threshold(
-                                        rx_wide_threshold_frames);
-                                    std::cout << "[audio] RX buffer widened; "
-                                                 "trim=200 ms capacity=300 ms\n";
+                            const auto projected_depth = queued + count;
+                            const auto previous_level = rx_level;
+
+                            while (rx_level < rx_max_level &&
+                                   projected_depth > rx_levels[rx_level].trim_frames)
+                                ++rx_level;
+
+                            if (rx_level > 0) {
+                                const auto lower_threshold =
+                                    rx_levels[rx_level - 1].trim_frames;
+                                if (projected_depth > lower_threshold) {
+                                    last_lower_threshold_crossing = now;
+                                } else if (queued <= rx_buffer_target_frames &&
+                                           now - last_lower_threshold_crossing >=
+                                               std::chrono::seconds(60)) {
+                                    --rx_level;
+                                    last_lower_threshold_crossing = now;
                                 }
-                            } else if (wide_buffer &&
-                                       queued <= rx_buffer_target_frames &&
-                                       now - last_high_water >=
-                                           std::chrono::seconds(10)) {
-                                wide_buffer = false;
+
+                            }
+                            if (rx_level != previous_level) {
                                 pipewire->set_latency_threshold(
-                                    rx_latency_threshold_frames);
-                                std::cout << "[audio] RX buffer narrowed; "
-                                             "trim=150 ms capacity=200 ms\n";
+                                    rx_levels[rx_level].trim_frames);
+                                if (verbose) {
+                                    std::cout << "[audio] RX buffer "
+                                              << (rx_level > previous_level
+                                                      ? "widened; " : "narrowed; ")
+                                              << rx_levels[rx_level].description << '\n';
+                                }
                             }
                         }
                         audio.push(demodulated.data(), count,
-                                   wide_buffer ? rx_wide_capacity_frames
-                                               : rx_buffer_capacity_frames);
+                                   rx_levels[rx_level].capacity_frames);
                     }
                 } catch (const std::exception &error) {
                     if (stop_requested.load()) break;
@@ -878,6 +900,9 @@ int main(int argc, char **argv)
         });
         std::uint64_t reported_resync_events = 0;
         std::uint64_t reported_resync_discarded = 0;
+        std::uint64_t last_requested = 0;
+        std::uint64_t last_supplied = 0;
+        auto last_rate_report = std::chrono::steady_clock::now();
         while (!stop_requested.load()) {
             for (int tenth = 0; tenth < 50 && !stop_requested.load(); ++tenth) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(100));
@@ -901,6 +926,24 @@ int main(int argc, char **argv)
                     reported_resync_events = events;
                     reported_resync_discarded = discarded;
                 }
+            }
+            if (!stop_requested.load() && pipewire && verbose) {
+                const auto now = std::chrono::steady_clock::now();
+                const auto requested = pipewire->requested_frames();
+                const auto supplied = pipewire->supplied_frames();
+                if (requested != last_requested) {
+                    std::cout << "[audio] RX rate correction requested="
+                              << pipewire->correction_ppm() << " ppm"
+                              << " pipewire_requested=" << requested - last_requested
+                              << " supplied=" << supplied - last_supplied
+                              << " interval_s="
+                              << std::chrono::duration<double>(
+                                     now - last_rate_report).count()
+                              << " queued_ms=" << audio.available() / 48.0 << '\n';
+                }
+                last_requested = requested;
+                last_supplied = supplied;
+                last_rate_report = now;
             }
             if (!stop_requested.load()) session.maintain();
         }
